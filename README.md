@@ -4,7 +4,7 @@ Local CLI for keeping shared folders in sync across multiple projects, and for o
 
 中文版见 [README_zh.md](README_zh.md)。
 
-**Current version:** `1.0.2` · CLI name: `synctool`
+**Current version:** `1.0.3` · CLI name: `synctool`
 
 ## What it does
 
@@ -29,10 +29,11 @@ git clone https://github.com/ViTuler/RainSync.git
 cd RainSync
 pip install -r requirements.txt
 
-# 2. Create an example config next to the tool
+# 2. Create an example config in the current folder (alias: example)
 python main.py init
+# python main.py example
 
-# 3. Edit sync_config.yaml — set real project paths / map folders
+# 3. Edit ./sync_config.yaml — set real project paths / map folders
 
 # 4. Dry-run, then sync / watch / map
 python main.py sync --dry-run
@@ -46,13 +47,14 @@ python main.py map
 ## Quick start (Windows exe)
 
 1. Download `RainSync.exe` (or the build artifact) from the [GitHub Releases](https://github.com/ViTuler/RainSync/releases) page.
-2. Put the exe in a folder of your choice and run:
+2. `cd` to the working folder you want, then run (writes config in the **current folder** by default):
 
 ```text
 RainSync.exe init
+# or: RainSync.exe example
 ```
 
-3. Edit the generated `sync_config.yaml` next to the exe, then:
+3. Edit `./sync_config.yaml` (set real paths), then:
 
 ```text
 RainSync.exe sync --dry-run
@@ -66,8 +68,10 @@ Logs always go to `sync.log` next to the exe.
 ## Commands
 
 ```text
-python main.py init                  # create example sync_config.yaml
+python main.py init                  # create example sync_config.yaml in the current folder
+python main.py example               # same as init
 python main.py init -f               # overwrite existing config with the example
+python main.py init -c D:\cfg.yaml   # write the example to an explicit path
 python main.py sync                  # full sync once
 python main.py sync -d               # sync once, then watch in the background
 python main.py sync -c my.yaml
@@ -81,16 +85,17 @@ python main.py --version
 python main.py --help
 ```
 
-When `-c/--config` is omitted, the tool looks for `sync_config.yaml` in this order:
+When `-c/--config` is omitted, `sync` / `map` / `watch` look for an **existing** `sync_config.yaml` in this order:
 
 1. the **working folder** (where you ran the command);
-2. the **tool folder** (next to the executable, or the project root when run from source).
+2. the **tool folder** (next to the executable, or the project root when run from source);
+3. if neither has one → **error and exit** (no auto-created example config).
 
-If neither has a config, one is created next to the tool. The log is **always** written to `sync.log` next to the tool.
+Run `init` / `example` first to create a template in the current folder, then edit real paths. The log is **always** written to `sync.log` next to the tool.
 
 ```text
-A\RainSync.exe         <- tool folder: config is created here, log always here
-B\                     <- run from here: a sync_config.yaml in B takes priority
+A\RainSync.exe         <- tool folder: log always here; may also hold a fallback config
+B\                     <- run from here: existing sync_config.yaml in B wins; init writes here by default
 ```
 
 ### Background watching (`watch -d`)
@@ -163,12 +168,13 @@ During a full sync, if the same relative file exists in several projects with **
 
 ### Map backup behaviour
 
-* Copies a file under `source` into `target` only when it is missing, or when size or last-write time differs. Unchanged files are skipped without reading contents.
-* Nested folders are scanned on the main thread; file copies use `work_threaders` workers (default **5**).
-* Copies go to a temp file in the destination, then swap into place — a failed copy does not leave a half-written file.
+* Config lookup is the same: working folder → tool folder → error if missing (run `init` / `example` first).
+* Copies a file under `source` into `target` only when it is missing, or when **size** differs, or **mtime differs by more than 2 seconds**. Unchanged files are skipped without reading contents.
+* Nested folders are scanned with `os.walk` on the main thread (ignored dirs are pruned); file copies use `work_threaders` workers (default **5**).
+* Copies go to a sibling `*.map_tmp`, then `replace` into place — a failed copy does not leave a half-written file.
 * Creates `target` when it does not exist.
-* Does **not** delete files that exist only in `target`.
-* While scanning, **automatically prunes** common-language cache/dependency dirs (JS, Python, Rust, Java, C++; does not descend into them). Packaging/output dirs such as `build/`, `dist/`, `.output/`, `out/` are **not** skipped by default. Add more with `ignore`, or force-include a built-in skip with `!pattern` (e.g. `!target/`).
+* Does **not** delete files that exist only in `target` (one-way backup, not a mirror).
+* While scanning, **automatically prunes** common-language cache/dependency dirs (JS, Python, Rust, Java, C++). Packaging/output dirs such as `build/`, `dist/`, `.output/`, `out/` are **not** skipped by default. Add more with group `ignore`, or force-include a built-in skip with `!pattern` (e.g. `!target/`).
 
 #### Built-in map cache skips
 

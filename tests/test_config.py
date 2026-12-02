@@ -129,15 +129,35 @@ def test_resolve_prefers_working_folder(tmp_path, monkeypatch):
 
 
 def test_resolve_falls_back_to_tool_folder(tmp_path, monkeypatch):
-    # Nothing in the working folder -> use the config next to the tool.
-    monkeypatch.chdir(tmp_path)
-    assert resolve_config_path() == app_config_path()
+    # Nothing in the working folder -> use an existing config next to the tool.
+    cwd = tmp_path / "cwd"
+    tool = tmp_path / "tool"
+    cwd.mkdir()
+    tool.mkdir()
+    monkeypatch.chdir(cwd)
+    monkeypatch.setattr("synctool.paths.app_dir", lambda: tool)
+    app = tool / "sync_config.yaml"
+    app.write_text("map_groups: {}\n", encoding="utf-8")
+    assert resolve_config_path(require_existing=True) == app
+
+
+def test_resolve_missing_raises_when_required(tmp_path, monkeypatch):
+    cwd = tmp_path / "cwd"
+    tool = tmp_path / "tool"
+    cwd.mkdir()
+    tool.mkdir()
+    monkeypatch.chdir(cwd)
+    monkeypatch.setattr("synctool.paths.app_dir", lambda: tool)
+    with pytest.raises(SyncError, match="No 'sync_config.yaml' found"):
+        resolve_config_path(require_existing=True)
 
 
 def test_resolve_honours_explicit_path(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     explicit = tmp_path / "custom.yaml"
     assert resolve_config_path(str(explicit)) == explicit
+    with pytest.raises(SyncError, match="Config not found"):
+        resolve_config_path(str(explicit), require_existing=True)
 
 
 def test_duplicate_project_name_raises(tmp_path):

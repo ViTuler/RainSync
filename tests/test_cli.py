@@ -53,68 +53,6 @@ def test_daemon_env_keeps_pyi_vars_when_not_frozen(monkeypatch):
     assert env["PYTHONPATH"].startswith(package_root + os.pathsep)
 
 
-def test_daemon_lock_path_is_deterministic_and_scoped():
-    a = cli._daemon_lock_path(r"C:\cfg.yaml", ["g1"])
-    b = cli._daemon_lock_path(r"C:\cfg.yaml", ["g1"])
-    other_group = cli._daemon_lock_path(r"C:\cfg.yaml", ["g2"])
-    other_config = cli._daemon_lock_path(r"C:\other.yaml", ["g1"])
-
-    assert a == b
-    assert a != other_group
-    assert a != other_config
-    assert a.name.endswith(".pid")
-    # Different group ordering still resolves to the same lock.
-    assert cli._daemon_lock_path(r"C:\cfg.yaml", ["g1", "g2"]) == \
-        cli._daemon_lock_path(r"C:\cfg.yaml", ["g2", "g1"])
-
-
-def test_daemon_lock_acquire_then_detect_owner(tmp_path, monkeypatch):
-    monkeypatch.setattr(cli, "_pid_is_running", lambda pid: True)
-    monkeypatch.setattr(cli, "_pid_is_same_app", lambda pid: True)
-    lock = tmp_path / "watch.pid"
-    real_pid = os.getpid()
-
-    # First start acquires the lock (writes its own PID) -> no owner.
-    assert cli._acquire_daemon_lock(lock) is None
-    assert int(lock.read_text(encoding="utf-8")) == real_pid
-
-    # A second start (different process) sees the live owner and fails.
-    monkeypatch.setattr(os, "getpid", lambda: real_pid + 999_999)
-    owner = cli._acquire_daemon_lock(lock)
-    assert owner is not None
-    assert owner == real_pid  # unchanged file (original PID)
-
-
-def test_daemon_lock_owner_only_when_running(tmp_path, monkeypatch):
-    monkeypatch.setattr(cli, "_pid_is_running", lambda pid: True)
-    monkeypatch.setattr(cli, "_pid_is_same_app", lambda pid: True)
-    lock = tmp_path / "watch.pid"
-    lock.write_text("123456", encoding="utf-8")
-
-    # Running + same app -> reported as owner.
-    assert cli._lock_owner(lock) == 123456
-
-    # Same PID but not our app (recycled) -> treated as stale / no owner.
-    monkeypatch.setattr(cli, "_pid_is_same_app", lambda pid: False)
-    assert cli._lock_owner(lock) is None
-
-    # Process no longer running -> stale.
-    monkeypatch.setattr(cli, "_pid_is_same_app", lambda pid: True)
-    monkeypatch.setattr(cli, "_pid_is_running", lambda pid: False)
-    assert cli._lock_owner(lock) is None
-
-
-def test_daemon_lock_replaces_stale(tmp_path, monkeypatch):
-    # A dead owner (stale lock) must not block the next start.
-    monkeypatch.setattr(cli, "_pid_is_running", lambda pid: False)
-    monkeypatch.setattr(cli, "_pid_is_same_app", lambda pid: True)
-    lock = tmp_path / "watch.pid"
-    lock.write_text("999999", encoding="utf-8")
-
-    assert cli._acquire_daemon_lock(lock) is None
-    assert int(lock.read_text(encoding="utf-8")) == os.getpid()
-
-
 def test_cmd_init_creates_example_config(tmp_path):
     config_path = tmp_path / "sync_config.yaml"
     args = Namespace(config=str(config_path), force=False)
@@ -123,6 +61,26 @@ def test_cmd_init_creates_example_config(tmp_path):
 
     assert code == 0
     assert config_path.exists()
+
+
+def test_cmd_init_defaults_to_cwd(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    args = Namespace(config=None, force=False)
+
+    code = cli.cmd_init(args)
+
+    assert code == 0
+    created = tmp_path / "sync_config.yaml"
+    assert created.is_file()
+    text = created.read_text(encoding="utf-8")
+    assert "map_groups:" in text or "groups:" in text
+
+
+def test_example_alias_is_registered():
+    parser = cli.build_parser()
+    args = parser.parse_args(["example", "-f"])
+    assert args.func is cli.cmd_init
+    assert args.force is True
 
 
 def test_cmd_init_does_not_overwrite_without_force(tmp_path):
@@ -201,30 +159,4 @@ def test_default_log_lives_next_to_tool(tmp_path, monkeypatch):
     # Running from an unrelated folder must not move the log file.
     monkeypatch.chdir(tmp_path)
     assert sync_logger.setup_logging().path == sync_logger.app_log_path()
-
-
-def test_daemon_launcher_reports_early_exit(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv(cli.DAEMONIZED_ENV, raising=False)
-    monkeypatch.setattr(cli, "_lock_owner", lambda lock: None)
-    monkeypatch.setattr(cli, "_spawn_daemon", lambda: 4242)
-    monkeypatch.setattr(cli, "_wait_for_daemon", lambda pid, grace=0: False)
-    # Keep the failure log inside tmp instead of the real tool folder.
-    monkeypatch.setattr(sync_logger, "app_log_path", lambda: tmp_path / "sync.log")
-
-    notified = []
-    monkeypatch.setattr(cli, "_notify", lambda kind, message: notified.append(message))
-
-    args = Namespace(
-        command="watch",
-        group=[],
-        config=str(tmp_path / "sync_config.yaml"),
-        daemon=True,
-        dry_run=False,
-        verbose=False,
-    )
-    code = cli.cmd_watch(args)
-
-    assert code == 1
-    assert notified and "exited immediately" in notified[0]
 

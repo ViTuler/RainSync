@@ -4,7 +4,7 @@
 
 英文版见 [README.md](README.md)。
 
-**当前版本：** `1.0.2` · 命令行名称：`synctool`
+**当前版本：** `1.0.3` · 命令行名称：`synctool`
 
 ## 能做什么
 
@@ -29,10 +29,11 @@ git clone https://github.com/ViTuler/RainSync.git
 cd RainSync
 pip install -r requirements.txt
 
-# 2. 在工具旁生成示例配置
+# 2. 在当前目录生成示例配置（也可用 example）
 python main.py init
+# python main.py example
 
-# 3. 编辑 sync_config.yaml — 填入真实的项目路径 / 备份目录
+# 3. 编辑 ./sync_config.yaml — 填入真实的项目路径 / 备份目录
 
 # 4. 先 dry-run，再 sync / watch / map
 python main.py sync --dry-run
@@ -46,13 +47,14 @@ python main.py map
 ## 快速开始（Windows 可执行文件）
 
 1. 从 [GitHub Releases](https://github.com/ViTuler/RainSync/releases) 下载 `RainSync.exe`（或构建产物）。
-2. 放到任意目录后执行：
+2. 进入要用的工作目录后执行（默认在**当前目录**生成配置）：
 
 ```text
 RainSync.exe init
+# 或：RainSync.exe example
 ```
 
-3. 编辑 exe 旁生成的 `sync_config.yaml`，然后：
+3. 编辑当前目录的 `sync_config.yaml`（改成真实路径），然后：
 
 ```text
 RainSync.exe sync --dry-run
@@ -66,8 +68,10 @@ RainSync.exe map
 ## 命令
 
 ```text
-python main.py init                  # 生成示例 sync_config.yaml
+python main.py init                  # 在当前目录生成示例 sync_config.yaml
+python main.py example               # 同上（init 别名）
 python main.py init -f               # 强制用示例覆盖已有配置
+python main.py init -c D:\cfg.yaml   # 指定写入路径
 python main.py sync                  # 全量同步一次
 python main.py sync -d               # 同步一次，然后后台监听
 python main.py sync -c my.yaml
@@ -81,16 +85,17 @@ python main.py --version
 python main.py --help
 ```
 
-省略 `-c/--config` 时，按以下顺序查找 `sync_config.yaml`：
+省略 `-c/--config` 时，`sync` / `map` / `watch` 按以下顺序查找**已存在**的 `sync_config.yaml`：
 
 1. **工作目录**（执行命令时所在目录）；
-2. **工具目录**（可执行文件旁，或从源码运行时的项目根目录）。
+2. **工具目录**（可执行文件旁，或从源码运行时的项目根目录）；
+3. 两处都没有 → **报错退出**（不会自动生成示例配置）。
 
-两处都没有配置时，会在工具目录创建示例配置。无论从哪里运行，日志**始终**写到工具旁的 `sync.log`。
+请先用 `init` / `example` 在当前目录生成示例并改成真实路径。无论从哪里运行，日志**始终**写到工具旁的 `sync.log`。
 
 ```text
-A\RainSync.exe         <- 工具目录：在此创建配置，日志也固定写在这里
-B\                     <- 从这里运行：B 下的 sync_config.yaml 优先
+A\RainSync.exe         <- 工具目录：日志固定写在这里；也可放一份配置作为回退
+B\                     <- 从这里运行：B 下已有的 sync_config.yaml 优先；init 默认也写到这里
 ```
 
 ### 后台监听（`watch -d`）
@@ -163,12 +168,13 @@ map_groups:
 
 ### Map 备份行为
 
-* 仅当 `source` 中的文件在 `target` 缺失，或大小 / 最后写入时间不同时才复制。未变化的文件直接跳过，不读取内容。
-* 嵌套目录在主线程扫描；文件复制由 `work_threaders` 个工作线程并行执行（默认 **5**）。
-* 复制是安全的：先写入目标目录中的临时文件，再替换到位。复制失败不会留下写了一半的文件。
+* 配置查找同上：当前目录 → 程序目录 → 缺失则报错（需先 `init` / `example`）。
+* 仅当 `source` 中的文件在 `target` 缺失，或**大小**不同，或 **mtime 相差超过 2 秒**时才复制。未变化的文件直接跳过，不读取内容。
+* 嵌套目录在主线程 `os.walk` 扫描并剪枝忽略目录；文件复制由 `work_threaders` 个工作线程并行执行（默认 **5**）。
+* 复制是安全的：先写入目标旁的 `*.map_tmp`，再 `replace` 到位。复制失败不会留下写了一半的文件。
 * `target` 不存在时会创建。
-* **不会**删除仅存在于 `target` 中的文件。
-* 扫描时**自动剪枝**常用语言的缓存 / 依赖目录（JS、Python、Rust、Java、C++；不会进入这些目录）。打包产物目录（如 `build/`、`dist/`、`.output/`、`out/`）**不会**默认跳过。可用 `ignore` 追加规则；用 `!pattern`（如 `!target/`）强制重新包含某项。
+* **不会**删除仅存在于 `target` 中的文件（单向备份，非镜像）。
+* 扫描时**自动剪枝**常用语言的缓存 / 依赖目录（JS、Python、Rust、Java、C++）。打包产物目录（如 `build/`、`dist/`、`.output/`、`out/`）**不会**默认跳过。可用组内 `ignore` 追加规则；用 `!pattern`（如 `!target/`）强制重新包含某项。
 
 #### Map 内置跳过的缓存目录
 

@@ -20,16 +20,20 @@ from .config import (
 from .engine import SyncEngine
 from .logger import setup_logging
 from .mapper import MapEngine
-from .paths import DEFAULT_CONFIG_NAME
+from .paths import DEFAULT_CONFIG_NAME, local_config_path
 from .watcher import GroupWatcher
 
 APP_NAME = "synctool"
 
 #: Help text shared by every ``-c/--config`` option.
 _CONFIG_HELP = (
-    "Config YAML path (default: the config found in the working folder, "
-    f"else one next to the tool, else a new '{DEFAULT_CONFIG_NAME}' created "
-    "next to the tool)"
+    "Config YAML path (default: existing config in the working folder, "
+    f"else next to the tool; does not create '{DEFAULT_CONFIG_NAME}' — use init/example)"
+)
+
+#: Help for init/example ``-c``: where to write a new template.
+_INIT_CONFIG_HELP = (
+    f"Where to write the example (default: ./{DEFAULT_CONFIG_NAME} in the current folder)"
 )
 
 #: Set in the environment of the daemon child so it does not re-spawn itself.
@@ -265,34 +269,32 @@ def _newest_error(log_file: Path, after_line: int) -> str | None:
 
 # ------------------------------------------------------------------ commands
 def _resolve_config(args: argparse.Namespace) -> Path:
-    """Return the config file to use, creating one when none exists.
+    """Return an existing config file, or raise if none is found.
 
     Search order (see ``paths.resolve_config_path``): an explicit ``-c`` path,
-    then the folder the command was run from, then the folder the tool itself
-    lives in.  When neither implicit location holds a config, a fresh one is
-    created next to the tool so a packaged executable keeps working after being
-    copied somewhere new.
+    then the working folder, then the tool folder.  Never creates an example
+    config — use ``init`` for that.
 
     ``args.config`` is normalized to the resolved path so later steps (daemon
     re-spawn) all agree on the same file.
     """
-    explicit = getattr(args, "config", None)
-    path = resolve_config_path(explicit)
-
-    if explicit is None and not path.exists():
-        create_example_config(path, overwrite=False)
-        print(f"Created example config at: {path}")
-
+    path = resolve_config_path(
+        getattr(args, "config", None),
+        require_existing=True,
+    )
     args.config = str(path)
     return path
 
 
 def cmd_init(args: argparse.Namespace) -> int:
-    path = resolve_config_path(getattr(args, "config", None))
+    """Create an example ``sync_config.yaml`` (default: current working folder)."""
+    explicit = getattr(args, "config", None)
+    path = Path(explicit).expanduser() if explicit else local_config_path()
     created = create_example_config(path, overwrite=args.force)
 
     if created:
         print(f"Created example config at: {path}")
+        print("Edit the real paths, then run sync / map / watch.")
     else:
         print(f"Config already exists at: {path}")
         print("Use --force to overwrite it with the example template.")
@@ -486,9 +488,18 @@ def build_parser() -> argparse.ArgumentParser:
     map_cmd.add_argument("-v", "--verbose", action="store_true", help="Verbose output")
     map_cmd.set_defaults(func=cmd_map)
 
-    init = sub.add_parser("init", help="Create an example config file the tool will use")
-    init.add_argument("-c", "--config", default=None, help=_CONFIG_HELP)
-    init.add_argument("-f", "--force", action="store_true", help="Overwrite existing config file")
+    init = sub.add_parser(
+        "init",
+        aliases=["example"],
+        help=f"Create an example {DEFAULT_CONFIG_NAME} in the current folder",
+    )
+    init.add_argument("-c", "--config", default=None, help=_INIT_CONFIG_HELP)
+    init.add_argument(
+        "-f",
+        "--force",
+        action="store_true",
+        help="Overwrite existing config file with the example template",
+    )
     init.set_defaults(func=cmd_init)
 
     return parser

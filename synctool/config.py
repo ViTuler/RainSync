@@ -265,13 +265,12 @@ def validate_map_groups(groups: Iterable[MapGroup]) -> None:
 
 
 def default_config_path() -> Path:
-    """Config path the tool falls back to.
+    """Config path used when deciding where ``init`` would write a new file.
 
-    Delegates to :func:`synctool.paths.resolve_config_path`, so callers get
-    the full search order: an existing config in the working folder, then one
-    next to the tool, then the tool's own folder for a fresh config.
+    Existing configs still prefer the working folder, then the tool folder.
+    When neither exists, returns the tool-folder path (create target for init).
     """
-    return resolve_config_path()
+    return resolve_config_path(require_existing=False)
 
 
 # ----------------------------------------------------------------- helpers

@@ -8,15 +8,17 @@ distinct anchors:
 * the **working folder** (``Path.cwd()``): where the user ran the command;
 * the **tool folder** (:func:`app_dir`): where the executable lives.
 
-Config resolution prefers the working folder, so a project-local config wins,
-and falls back to the tool folder.  A brand new config and every log line are
-always anchored to the tool folder.
+Config resolution prefers an existing file in the working folder, then one
+next to the tool.  ``sync`` / ``map`` / ``watch`` never auto-create a config;
+use ``init`` for that.  Log lines are always anchored to the tool folder.
 """
 
 from __future__ import annotations
 
 import sys
 from pathlib import Path
+
+from .models import SyncError
 
 #: Files the tool looks for and creates.
 DEFAULT_CONFIG_NAME = "sync_config.yaml"
@@ -49,22 +51,44 @@ def local_config_path() -> Path:
     return Path.cwd() / DEFAULT_CONFIG_NAME
 
 
-def resolve_config_path(explicit: str | Path | None = None) -> Path:
+def resolve_config_path(
+    explicit: str | Path | None = None,
+    *,
+    require_existing: bool = False,
+) -> Path:
     """Pick the config file to use, following the documented search order.
 
-    1. an explicit ``-c/--config`` path (used as-is, even when missing);
+    1. an explicit ``-c/--config`` path;
     2. ``sync_config.yaml`` in the folder the tool is run from (cwd);
     3. ``sync_config.yaml`` next to the tool itself.
 
-    When neither of the implicit locations holds a config, the tool's own
-    folder is returned so a fresh config can be created there (see
-    :func:`synctool.config.create_example_config`).
+    When ``require_existing`` is True (used by ``sync`` / ``map`` / ``watch``),
+    missing files raise :class:`SyncError` instead of falling through to a
+    create-later path.  When False (used by ``init``), an explicit path is
+    returned as-is, and if neither implicit location exists the tool folder
+    path is returned as the place to write a new config.
     """
     if explicit:
-        return Path(explicit).expanduser()
+        path = Path(explicit).expanduser()
+        if require_existing and not path.is_file():
+            raise SyncError(f"Config not found: {path}")
+        return path
 
     local = local_config_path()
     if local.is_file():
         return local
 
-    return app_config_path()
+    app = app_config_path()
+    if app.is_file():
+        return app
+
+    if require_existing:
+        raise SyncError(
+            f"No '{DEFAULT_CONFIG_NAME}' found.\n"
+            f"Looked in:\n"
+            f"  1. {local}\n"
+            f"  2. {app}\n"
+            f"Run 'init' (or 'example') to create a template in the current "
+            f"folder, edit the real paths, or pass -c/--config."
+        )
+    return app
