@@ -27,7 +27,7 @@ APP_NAME = "synctool"
 
 #: Help text shared by every ``-c/--config`` option.
 _CONFIG_HELP = (
-    "Config YAML path (default: existing config in the working folder, "
+    "Config YAML/JSON path (default: existing config in the working folder, "
     f"else next to the tool; does not create '{DEFAULT_CONFIG_NAME}' — use init/example)"
 )
 

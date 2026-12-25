@@ -7,6 +7,7 @@ preserved if the file is ever rewritten later.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -79,11 +80,18 @@ class Config:
         if not path.exists():
             raise SyncError(f"Config file not found: {path}")
 
-        try:
-            with path.open("r", encoding="utf-8") as fh:
-                data = cls._yaml().load(fh) or {}
-        except YAMLError as exc:
-            raise SyncError(f"Invalid YAML in '{path}': {exc}") from exc
+        if path.suffix.lower() == ".json":
+            try:
+                with path.open("r", encoding="utf-8") as fh:
+                    data = json.load(fh)
+            except json.JSONDecodeError as exc:
+                raise SyncError(f"Invalid JSON in '{path}': {exc}") from exc
+        else:
+            try:
+                with path.open("r", encoding="utf-8") as fh:
+                    data = cls._yaml().load(fh) or {}
+            except YAMLError as exc:
+                raise SyncError(f"Invalid YAML in '{path}': {exc}") from exc
 
         if not isinstance(data, dict):
             raise SyncError("Config root must be a mapping/object")

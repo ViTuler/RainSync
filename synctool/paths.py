@@ -22,6 +22,7 @@ from .models import SyncError
 
 #: Files the tool looks for and creates.
 DEFAULT_CONFIG_NAME = "sync_config.yaml"
+DEFAULT_JSON_CONFIG_NAME = "sync_config.json"
 DEFAULT_LOG_NAME = "sync.log"
 
 
@@ -60,12 +61,14 @@ def resolve_config_path(
 
     1. an explicit ``-c/--config`` path;
     2. ``sync_config.yaml`` in the folder the tool is run from (cwd);
-    3. ``sync_config.yaml`` next to the tool itself.
+    3. ``sync_config.json`` in the folder the tool is run from (cwd);
+    4. ``sync_config.yaml`` next to the tool itself;
+    5. ``sync_config.json`` next to the tool itself.
 
     When ``require_existing`` is True (used by ``sync`` / ``map`` / ``watch``),
     missing files raise :class:`SyncError` instead of falling through to a
     create-later path.  When False (used by ``init``), an explicit path is
-    returned as-is, and if neither implicit location exists the tool folder
+    returned as-is, and if no implicit location exists the tool folder YAML
     path is returned as the place to write a new config.
     """
     if explicit:
@@ -74,21 +77,25 @@ def resolve_config_path(
             raise SyncError(f"Config not found: {path}")
         return path
 
-    local = local_config_path()
-    if local.is_file():
-        return local
-
-    app = app_config_path()
-    if app.is_file():
-        return app
+    cwd = Path.cwd()
+    tool_dir = app_dir()
+    candidates = (
+        cwd / DEFAULT_CONFIG_NAME,
+        cwd / DEFAULT_JSON_CONFIG_NAME,
+        tool_dir / DEFAULT_CONFIG_NAME,
+        tool_dir / DEFAULT_JSON_CONFIG_NAME,
+    )
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
 
     if require_existing:
+        looked = "\n".join(f"  {idx}. {p}" for idx, p in enumerate(candidates, 1))
         raise SyncError(
-            f"No '{DEFAULT_CONFIG_NAME}' found.\n"
+            f"No '{DEFAULT_CONFIG_NAME}' or '{DEFAULT_JSON_CONFIG_NAME}' found.\n"
             f"Looked in:\n"
-            f"  1. {local}\n"
-            f"  2. {app}\n"
+            f"{looked}\n"
             f"Run 'init' (or 'example') to create a template in the current "
             f"folder, edit the real paths, or pass -c/--config."
         )
-    return app
+    return app_config_path()

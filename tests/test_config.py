@@ -148,8 +148,93 @@ def test_resolve_missing_raises_when_required(tmp_path, monkeypatch):
     tool.mkdir()
     monkeypatch.chdir(cwd)
     monkeypatch.setattr("synctool.paths.app_dir", lambda: tool)
-    with pytest.raises(SyncError, match="No 'sync_config.yaml' found"):
+    with pytest.raises(SyncError, match="No 'sync_config.yaml' or 'sync_config.json' found"):
         resolve_config_path(require_existing=True)
+
+
+def test_resolve_priority_order(tmp_path, monkeypatch):
+    cwd = tmp_path / "cwd"
+    tool = tmp_path / "tool"
+    cwd.mkdir()
+    tool.mkdir()
+    monkeypatch.chdir(cwd)
+    monkeypatch.setattr("synctool.paths.app_dir", lambda: tool)
+
+    tool_json = tool / "sync_config.json"
+    tool_yaml = tool / "sync_config.yaml"
+    cwd_json = cwd / "sync_config.json"
+    cwd_yaml = cwd / "sync_config.yaml"
+
+    # 4. json in executor path
+    tool_json.write_text("{}", encoding="utf-8")
+    assert resolve_config_path(require_existing=True) == tool_json
+
+    # 3. yaml in executor path beats json in executor path
+    tool_yaml.write_text("{}\n", encoding="utf-8")
+    assert resolve_config_path(require_existing=True) == tool_yaml
+
+    # 2. json in current path beats yaml/json in executor path
+    cwd_json.write_text("{}", encoding="utf-8")
+    assert resolve_config_path(require_existing=True) == cwd_json
+
+    # 1. yaml in current path beats all
+    cwd_yaml.write_text("{}\n", encoding="utf-8")
+    assert resolve_config_path(require_existing=True) == cwd_yaml
+
+
+def test_load_json_config(tmp_path):
+    path = tmp_path / "sync_config.json"
+    path.write_text(
+        """{
+  "sync_groups": {
+    "common": {
+      "target_folder": "tools",
+      "allow_delete": true,
+      "auto_walk": 2,
+      "projects": [
+        {"name": "A", "path": "C:/proj/a", "ignore": ["local/"]},
+        {"name": "B", "path": "C:/proj/b"}
+      ],
+      "ignore": ["*.pyc"],
+      "watch": {"interval": 1.5}
+    }
+  },
+  "map_groups": {
+    "backup": {
+      "source": "C:/src",
+      "target": "C:/dst",
+      "work_threaders": 3
+    }
+  }
+}""",
+        encoding="utf-8",
+    )
+    config = Config.load(path)
+    group = config.groups["common"]
+    assert group.target_folder == "tools"
+    assert group.allow_delete is True
+    assert group.auto_walk == 2
+    assert group.interval == 1.5
+    assert group.ignore == ("*.pyc",)
+    assert group.projects[0].ignore == ("local/",)
+    assert [p.name for p in group.projects] == ["A", "B"]
+
+    map_group = config.map_groups["backup"]
+    assert map_group.work_threaders == 3
+
+
+def test_load_invalid_json_raises(tmp_path):
+    path = tmp_path / "sync_config.json"
+    path.write_text("{bad json", encoding="utf-8")
+    with pytest.raises(SyncError, match="Invalid JSON"):
+        Config.load(path)
+
+
+def test_load_json_non_object_root_raises(tmp_path):
+    path = tmp_path / "sync_config.json"
+    path.write_text("[1, 2, 3]", encoding="utf-8")
+    with pytest.raises(SyncError, match="Config root must be a mapping/object"):
+        Config.load(path)
 
 
 def test_resolve_honours_explicit_path(tmp_path, monkeypatch):
